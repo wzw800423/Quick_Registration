@@ -1,0 +1,42 @@
+# =====================
+# NeoForge Mod Project
+# =====================
+
+# ---- Gradle / Build ----
+.gradle/
+build/
+out/
+
+# ---- IntelliJ IDEA ----
+.idea/
+*.iml
+*.iws
+*.ipr
+
+# ---- VSCode ----
+# 保留 launch.json（运行配置）
+.vscode/*
+!.vscode/launch.json
+
+# ---- Eclipse ----
+.settings/
+.project
+.classpath
+bin/
+
+# ---- NeoForge Run Directories ----
+run/
+eclipse/
+server/
+
+# ---- Decompiled Sources Cache ----
+net/
+src/generated/
+
+# ---- macOS / Windows ----
+.DS_Store
+Thumbs.db
+
+# ---- Logs ----
+*.log
+logs/
