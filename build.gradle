@@ -183,29 +183,75 @@ publishing {
             artifact sourcesJar
             artifact javadocJar
 
-            // POM 元数据
+            // POM 元数据（GitHub Packages 完整 POM 必备字段）
             pom {
                 name = project.mod_name
                 description = project.mod_description
-                url = 'https://github.com/yourname/quick-registration'
+                url = 'https://github.com/wzw800423/Quick_Registration'
+
                 licenses {
                     license {
                         name = project.mod_license
                         url = 'https://opensource.org/licenses/MIT'
+                        distribution = 'repo'
                     }
+                }
+
+                developers {
+                    developer {
+                        name = project.mod_authors ?: 'wzw800423'
+                        id   = 'wzw800423'
+                    }
+                }
+
+                scm {
+                    connection      = 'scm:git:git://github.com/wzw800423/Quick_Registration.git'
+                    developerConnection = 'scm:git:ssh://github.com:wzw800423/Quick_Registration.git'
+                    url             = 'https://github.com/wzw800423/Quick_Registration'
                 }
             }
         }
     }
     repositories {
-        // 发布到项目目录下的 repo 文件夹（方便其他模组通过 file:// 引用）
+        // ── 1. 发布到项目目录下的 repo 文件夹（本地调试用，file:// 引用）
         maven {
             name = 'localRepo'
             url = file("${project.projectDir}/repo")
         }
-        // 也可以发布到本地 Maven 仓库（~/.m2/repository）
+
+        // ── 2. 发布到本地 Maven 仓库（~/.m2/repository）
         // 运行：./gradlew publishToMavenLocal
         mavenLocal()
+
+        // ── 3. 发布到 GitHub Packages（远程 Maven 仓库）
+        // 前置条件：
+        //   a. 生成 GitHub Personal Access Token (PAT)：
+        //      Settings → Developer settings → Personal access tokens → Tokens (classic)
+        //      勾选权限：write:packages + read:packages + repo
+        //   b. 配置凭据（三选一，按优先级从高到低）：
+        //
+        //      方式 1：gradle.properties（放在项目根目录或 ~/.gradle/gradle.properties）
+        //          gpr.user=wzw800423
+        //          gpr.key=ghp_xxxxxxxxxxxxxxxxxxxx
+        //
+        //      方式 2：环境变量（CI/CD 推荐）
+        //          $env:GITHUB_ACTOR = "wzw800423"
+        //          $env:GITHUB_TOKEN = "ghp_xxxxxxxxxxxxxxxxxxxx"
+        //
+        //      方式 3：命令行（一次性）
+        //          .\gradlew.bat publishMavenJavaPublicationToGithubRepository `
+        //              -Pgpr.user=wzw800423 -Pgpr.key=ghp_xxx --no-daemon
+        //
+        // 发布命令：
+        //     .\gradlew.bat publishMavenJavaPublicationToGithubRepository
+        maven {
+            name = 'github'
+            url = uri('https://maven.pkg.github.com/wzw800423/Quick_Registration')
+            credentials {
+                username = (project.findProperty('gpr.user') ?: System.getenv('GITHUB_ACTOR'))
+                password = (project.findProperty('gpr.key')  ?: System.getenv('GITHUB_TOKEN'))
+            }
+        }
     }
 }
 

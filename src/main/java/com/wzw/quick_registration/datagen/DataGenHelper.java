@@ -1,5 +1,6 @@
 package com.wzw.quick_registration.datagen;
 
+import com.wzw.quick_registration.api.QuickCraftingRecipeEntry;
 import net.minecraft.data.DataProvider;
 import net.minecraft.data.DataGenerator;
 import net.minecraft.data.PackOutput;
@@ -145,6 +146,42 @@ public class DataGenHelper {
     public DataGenHelper recipes(Consumer<QuickRecipeProvider.RecipeContext> config) {
         if (event.includeServer()) {
             event.addProvider(new QuickRecipeProvider(packOutput, event.getLookupProvider(), config));
+        }
+        return this;
+    }
+
+    // ============================================================
+    // 自定义合成配方 (Custom Recipes)
+    // 生成 data/<modid>/recipes/*.json（自定义合成台配方）
+    // ============================================================
+
+    /**
+     * 注册自定义合成配方生成器
+     * <p>
+     * 为指定的 {@link QuickCraftingRecipeEntry} 生成 shaped / shapeless / slot_based 配方 JSON。
+     * 一个 entry 对应一个 Provider 实例。
+     *
+     * @param recipe 配方类型 entry（由 RecipeTypeBuilder.register() 创建）
+     * @param config 配方配置（使用 {@link CustomRecipeBuilder} 流式 API）
+     *
+     * <pre>{@code
+     * DataGenHelper.create(event, MOD_ID)
+     *     .customRecipes(MACHINING, builder -> {
+     *         builder.shaped("steel_block", ModItems.STEEL_BLOCK.get())
+     *             .pattern("SSS").pattern("SSS").pattern("SSS")
+     *             .define('S', ModItems.STEEL_INGOT.get())
+     *             .save();
+     *
+     *         builder.shapeless("magazine", ModItems.MAGAZINE.get())
+     *             .requires(ModItems.STEEL_PLATE.get())
+     *             .requires(ModTags.STEEL_PLATES)
+     *             .save();
+     *     });
+     * }</pre>
+     */
+    public DataGenHelper customRecipes(QuickCraftingRecipeEntry recipe, Consumer<CustomRecipeBuilder> config) {
+        if (event.includeServer()) {
+            event.addProvider(new CustomRecipeProvider(packOutput, event.getLookupProvider(), recipe, config));
         }
         return this;
     }
