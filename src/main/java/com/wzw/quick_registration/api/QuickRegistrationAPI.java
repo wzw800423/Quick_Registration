@@ -199,9 +199,27 @@ public class QuickRegistrationAPI {
     }
 
     /**
-     * 便捷方法：获取创造模式标签页构建器
+     * 便捷方法：获取创造模式标签页构建器（完整名）
      */
     public CreativeTabBuilder creativeTabBuilder() {
+        return new CreativeTabBuilder(this);
+    }
+
+    /**
+     * 便捷方法：获取创造模式标签页构建器（短名，便于赋值给 TABS 变量）。
+     * 返回的 {@link CreativeTabBuilder} 通过 {@link CreativeTabBuilder#name(String)}
+     * 进入流式链式 API，可直接书写用户熟悉的风格：
+     * <pre>{@code
+     * public static final CreativeTabBuilder TABS = REG.tabs();
+     * public static final DeferredHolder<CreativeModeTab, CreativeModeTab> MAIN = TABS
+     *         .name("main")
+     *         .title(Component.translatable("itemGroup." + MOD_ID + ".main"))
+     *         .icon(() -> new ItemStack(ModItems.RUBY.get()))
+     *         .displayItems((params, output) -> { ... })
+     *         .register();
+     * }</pre>
+     */
+    public CreativeTabBuilder tabs() {
         return new CreativeTabBuilder(this);
     }
 
