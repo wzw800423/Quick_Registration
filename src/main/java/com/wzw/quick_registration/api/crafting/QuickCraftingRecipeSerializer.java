@@ -68,7 +68,19 @@ public class QuickCraftingRecipeSerializer implements RecipeSerializer<QuickCraf
 
         @Override
         public <T> RecordBuilder<T> encode(QuickCraftingRecipe recipe, DynamicOps<T> ops, RecordBuilder<T> prefix) {
-            JsonObject json = recipeToJsonObject(recipe);
+            JsonObject json;
+            if (recipe instanceof QuickCombinedRecipe combined) {
+                // COMBINED 配方需要 RegistryOps 解析 FluidIngredient Holder 引用
+                if (ops instanceof RegistryOps<T> regOps) {
+                    RegistryOps<JsonElement> jsonOps = regOps.withParent(JsonOps.INSTANCE);
+                    json = QuickCombinedRecipe.toJsonObject(combined, jsonOps);
+                } else {
+                    // 非 RegistryOps 场景（极少触发），降级为走不带 ops 的默认分支（会抛异常）
+                    json = recipeToJsonObject(recipe);
+                }
+            } else {
+                json = recipeToJsonObject(recipe);
+            }
             for (Map.Entry<String, JsonElement> entry : json.entrySet()) {
                 prefix.add(entry.getKey(), JsonOps.INSTANCE.convertTo(ops, entry.getValue()));
             }
@@ -77,7 +89,8 @@ public class QuickCraftingRecipeSerializer implements RecipeSerializer<QuickCraf
 
         @Override
         public <T> Stream<T> keys(DynamicOps<T> ops) {
-            return Stream.of("recipe_format", "group", "result", "pattern", "key", "mirrored", "ingredients", "slots")
+            return Stream.of("recipe_format", "group", "result", "pattern", "key", "mirrored",
+                            "ingredients", "slots", "item_ingredients", "fluid_ingredients")
                     .map(ops::createString);
         }
     };
@@ -132,6 +145,7 @@ public class QuickCraftingRecipeSerializer implements RecipeSerializer<QuickCraf
             case "shaped" -> QuickShapedCraftingRecipe.fromJson(this, id, group, result, json, ops);
             case "shapeless" -> QuickShapelessCraftingRecipe.fromJson(this, id, group, result, json, ops);
             case "slot_based" -> QuickSlotCraftingRecipe.fromJson(this, id, group, result, json, ops);
+            case "combined" -> QuickCombinedRecipe.fromJson(this, id, group, result, json, ops);
             default -> throw new IllegalStateException("未知的 recipe_format: " + format);
         };
     }
@@ -175,6 +189,14 @@ public class QuickCraftingRecipeSerializer implements RecipeSerializer<QuickCraf
                 arr.add(o);
             }
             json.add("slots", arr);
+        } else if (recipe instanceof QuickCombinedRecipe combined) {
+            // COMBINED 模式: 需要 RegistryOps 写入 FluidIngredient 等 Holder 引用
+            // 这里用 null ops 占位；真正 MapCodec.encode 路径会在下方通过 toJsonObject(combined, ops) 覆盖。
+            // 这个分支仅在外部直接调用 recipeToJsonObject(...) (如 tests) 时触发，
+            // 实际 codec 路径永远调用下方带有 ops 参数的重载。
+            throw new UnsupportedOperationException(
+                    "QuickCombinedRecipe 需要 RegistryOps 进行序列化，请使用 " +
+                            "QuickCombinedRecipe.toJsonObject(combined, RegistryOps) 方法");
         } else {
             throw new IllegalStateException("未知的配方类型: " + recipe.getClass());
         }
@@ -236,6 +258,8 @@ public class QuickCraftingRecipeSerializer implements RecipeSerializer<QuickCraf
             format = "shapeless";
         } else if (recipe instanceof QuickSlotCraftingRecipe) {
             format = "slot_based";
+        } else if (recipe instanceof QuickCombinedRecipe) {
+            format = "combined";
         } else {
             throw new IllegalStateException("未知的配方类型: " + recipe.getClass());
         }
@@ -246,6 +270,7 @@ public class QuickCraftingRecipeSerializer implements RecipeSerializer<QuickCraf
             case "shaped" -> writeShaped(buf, (QuickShapedCraftingRecipe) recipe);
             case "shapeless" -> writeShapeless(buf, (QuickShapelessCraftingRecipe) recipe);
             case "slot_based" -> writeSlot(buf, (QuickSlotCraftingRecipe) recipe);
+            case "combined" -> QuickCombinedRecipe.writeCombined(buf, (QuickCombinedRecipe) recipe);
         }
     }
 
@@ -258,6 +283,7 @@ public class QuickCraftingRecipeSerializer implements RecipeSerializer<QuickCraf
             case "shaped" -> readShaped(id, group, result, buf);
             case "shapeless" -> readShapeless(id, group, result, buf);
             case "slot_based" -> readSlot(id, group, result, buf);
+            case "combined" -> QuickCombinedRecipe.readCombined(this, id, group, result, buf);
             default -> throw new IllegalStateException("未知 recipe_format (网络): " + format);
         };
     }

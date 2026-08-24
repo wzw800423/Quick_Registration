@@ -29,6 +29,8 @@ import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import net.minecraft.world.level.levelgen.feature.ConfiguredFeature;
+import net.minecraft.world.level.levelgen.placement.PlacedFeature;
 
 /**
  * 快速注册核心管理类
@@ -65,6 +67,11 @@ public class QuickRegistrationAPI {
     private final DeferredRegister<BlockEntityType<?>> blockEntityTypes;
     private final DeferredRegister<MenuType<?>> menuTypes;
 
+    // 矿物世界生成相关注册器
+    private final DeferredRegister<ConfiguredFeature<?, ?>> configuredFeatures;
+    private final DeferredRegister<PlacedFeature> placedFeatures;
+    private OreGenBuilder oreGenBuilder;
+
     /** 所有通过本 API 注册的合成台，用于批量 MenuScreens.register() */
     private final List<CraftingStationEntry> craftingStations = new ArrayList<>();
 
@@ -82,6 +89,8 @@ public class QuickRegistrationAPI {
         this.recipeSerializers = DeferredRegister.create(Registries.RECIPE_SERIALIZER, modId);
         this.blockEntityTypes = DeferredRegister.create(Registries.BLOCK_ENTITY_TYPE, modId);
         this.menuTypes = DeferredRegister.create(Registries.MENU, modId);
+        this.configuredFeatures = DeferredRegister.create(Registries.CONFIGURED_FEATURE, modId);
+        this.placedFeatures = DeferredRegister.create(Registries.PLACED_FEATURE, modId);
     }
 
     /**
@@ -119,6 +128,15 @@ public class QuickRegistrationAPI {
         recipeSerializers.register(modEventBus);
         blockEntityTypes.register(modEventBus);
         menuTypes.register(modEventBus);
+        // 矿物世界生成注册器
+        if (oreGenBuilder != null) {
+            oreGenBuilder.register(modEventBus);
+        }
+        // 如果用户没有通过 oreGenBuilder() 创建实例，仍然注册空的 DeferredRegister
+        if (oreGenBuilder == null) {
+            configuredFeatures.register(modEventBus);
+            placedFeatures.register(modEventBus);
+        }
     }
 
     public String getModId() {
@@ -203,6 +221,16 @@ public class QuickRegistrationAPI {
      */
     public CreativeTabBuilder creativeTabBuilder() {
         return new CreativeTabBuilder(this);
+    }
+
+    /**
+     * 便捷方法：获取矿物世界生成构建器（首次调用延迟创建）
+     */
+    public OreGenBuilder oreGenBuilder() {
+        if (oreGenBuilder == null) {
+            oreGenBuilder = new OreGenBuilder(this);
+        }
+        return oreGenBuilder;
     }
 
     /**

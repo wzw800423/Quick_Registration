@@ -85,6 +85,21 @@ public class CustomRecipeBuilder {
     }
 
     // ============================================================
+    // 组合配方（物品 + 流体 → 物品）
+    // ============================================================
+
+    /** 组合配方（产出数量 1） */
+    public CustomCombinedBuilder combined(String name, ItemLike result) {
+        return combined(name, result, 1);
+    }
+
+    /** 组合配方（指定产出数量） */
+    public CustomCombinedBuilder combined(String name, ItemLike result, int count) {
+        validateCombined();
+        return new CustomCombinedBuilder(recipe, output, name, result, count);
+    }
+
+    // ============================================================
     // 模式验证
     // ============================================================
 
@@ -109,6 +124,14 @@ public class CustomRecipeBuilder {
         if (!recipe.mode().isSlotBased()) {
             throw new IllegalStateException(
                     "配方类型 " + recipe.recipeTypeHolder().getId() + " 不支持 slot_based 模式（当前模式: " + recipe.mode() + "）");
+        }
+    }
+
+    /** 验证当前配方类型是否为 combined 模式 */
+    private void validateCombined() {
+        if (!recipe.mode().isCombined()) {
+            throw new IllegalStateException(
+                    "配方类型 " + recipe.recipeTypeHolder().getId() + " 不支持 combined 模式（当前模式: " + recipe.mode() + "）");
         }
     }
 }

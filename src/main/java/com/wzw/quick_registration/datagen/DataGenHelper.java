@@ -1,6 +1,8 @@
 package com.wzw.quick_registration.datagen;
 
 import com.wzw.quick_registration.api.QuickCraftingRecipeEntry;
+import com.wzw.quick_registration.api.OreGenBuilder;
+import com.wzw.quick_registration.api.QuickRegistrationAPI;
 import net.minecraft.data.DataProvider;
 import net.minecraft.data.DataGenerator;
 import net.minecraft.data.PackOutput;
@@ -184,6 +186,44 @@ public class DataGenHelper {
             event.addProvider(new CustomRecipeProvider(packOutput, event.getLookupProvider(), recipe, config));
         }
         return this;
+    }
+
+    // ============================================================
+    // 矿物世界生成 (Ore Generation)
+    // 生成 data/<modid>/neoforge/biome_modifier/*.json
+    // ConfiguredFeature / PlacedFeature 由 OreGenBuilder 在运行时 DeferredRegister 注册
+    // ============================================================
+
+    /**
+     * 注册矿物世界生成 BiomeModifier 生成器。
+     * <p>
+     * 使用前需先通过 {@link QuickRegistrationAPI#oreGenBuilder()} 注册矿石：
+     * <pre>{@code
+     * // 在模组构造函数中（register 之前）
+     * OreGenBuilder ore = REG.oreGenBuilder();
+     * ore.registerOre("ruby_ore", ModBlocks.RUBY_ORE,
+     *     OreGenBuilder.TargetType.OVERWORLD,
+     *     7, -64, 16, 4, BiomeTags.IS_OVERWORLD.location());
+     * }</pre>
+     * 然后在 gatherData 中调用本方法生成 BiomeModifier JSON。
+     *
+     * @param api           QuickRegistrationAPI 实例（用于获取已注册的 OreGenBuilder）
+     * @param config         额外的矿石注册回调（可选，通常在 Mod 构造函数中已完成）
+     */
+    public DataGenHelper oreGen(QuickRegistrationAPI api, Consumer<OreGenBuilder> config) {
+        OreGenBuilder oreGenBuilder = api.oreGenBuilder();
+        config.accept(oreGenBuilder);
+        if (event.includeServer()) {
+            event.addProvider(new OreGenProvider(packOutput, modId, oreGenBuilder));
+        }
+        return this;
+    }
+
+    /**
+     * 注册矿物世界生成（无额外回调，适用于在 Mod 构造函数中已注册完毕的情况）。
+     */
+    public DataGenHelper oreGen(QuickRegistrationAPI api) {
+        return oreGen(api, builder -> {});
     }
 
     // ============================================================

@@ -16,40 +16,51 @@ import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.crafting.RecipeHolder;
 import net.minecraft.world.item.crafting.RecipeInput;
 import net.minecraft.world.level.Level;
+import net.neoforged.neoforge.fluids.FluidStack;
+import net.neoforged.neoforge.fluids.capability.IFluidHandler;
 
 import java.util.Optional;
 
 /**
- * 自定义合成台菜单。
+ * 自定义合成台菜单（COMBINED 模式：物品 + 流体 → 物品）。
  * <p>
  * 槽位布局（按索引）：
  * <ol>
  *   <li>索引 0：结果槽（{@link QuickResultSlot}）</li>
- *   <li>索引 1 .. slotCount：合成网格（{@link CraftingGridSlot}，rows × cols）</li>
- *   <li>索引 slotCount+1 .. slotCount+27：玩家主背包（3×9）</li>
- *   <li>索引 slotCount+28 .. slotCount+36：玩家快捷栏（9）</li>
+ *   <li>索引 1 .. slotCount：物品合成网格（rows × cols）</li>
+ *   <li>物品之后：玩家背包（3×9）、快捷栏（9）。</li>
  * </ol>
  * <p>
- * 服务端使用方块实体作为合成网格容器（物品持久化）；客户端通过
- * {@link #clientMenu} 用占位 {@link SimpleContainer} 重建菜单，
- * 由服务端同步槽内容与结果。
+ * 注意：流体输入不走 Slot 机制（没有 Slot 能直接携带 FluidStack）；
+ * Menu 通过 BlockEntity / SimpleContainer 中的 fluid view（CombinedFluidInput）在
+ * 配方匹配（slotsChanged → getRecipeFor）时把物品与流体一起打成 CombinedRecipeInput，
+ * 传给 QuickCombinedRecipe.matches(...)。
  * <p>
- * 结果合成仅在服务端进行：{@link #slotsChanged} 监听网格变化，
- * 调用 {@link net.minecraft.world.item.crafting.RecipeManager#getRecipeFor}
- * 查找匹配配方并写入结果槽，再通过 {@link ClientboundContainerSetSlotPacket} 下发。
+ * 合成取出（QuickResultSlot.onTake）时：
+ * - 物品部分：和现有机制一样，每个物品网格槽扣 1；
+ * - 流体部分：遍历 QuickCombinedRecipe.getFluidAmounts()，逐 tank 调用
+ *   blockEntity.drainForRecipe(i, mb, EXECUTE)。
  */
 public class QuickCraftingMenu extends AbstractContainerMenu {
     public static final int RESULT_SLOT = 0;
 
     private final QuickCraftingRecipeEntry recipeEntry;
-    /** 合成网格容器：服务端为方块实体；客户端为占位 SimpleContainer */
+    /** 物品合成网格容器：服务端为方块实体；客户端为占位 SimpleContainer */
     private final Container craftGrid;
     /** 结果容器（单槽） */
     private final ResultContainer resultSlots;
     private final ContainerLevelAccess access;
     private final Player player;
-    /** 可重用的 RecipeInput 包装：避免 slotsChanged 热路径中每次分配新对象 */
-    private final GridRecipeInput reusableInput;
+    /**
+     * 流体输入视图（由方块实体提供 tank 实时状态；客户端路径为 EMPTY，仅由服务端下发结果）
+     */
+    private final QuickCombinedRecipe.CombinedFluidInput fluidInput;
+    /** 方块实体（仅服务端有值，客户端为 null）—— 流体扣除、BE 通知用 */
+    private final QuickCraftingBlockEntity blockEntity;
+    /** 可重用的 RecipeInput 包装（物品 + 流体合并）：slotsChanged 热路径零分配 */
+    private final QuickCombinedRecipe.CombinedRecipeInput reusableCombinedInput;
+    /** 可重用的物品 RecipeInput 包装（非 COMBINED 模式直接走它） */
+    private final GridRecipeInput reusableItemInput;
 
     // 玩家背包索引边界（quickMoveStack 使用）
     private final int gridStart;
@@ -58,9 +69,7 @@ public class QuickCraftingMenu extends AbstractContainerMenu {
     private final int hotbarStart;
     private final int hotbarEnd;
 
-    /**
-     * 服务端构造：使用方块实体作为合成网格容器。
-     */
+    /** 服务端构造：使用方块实体作为合成网格容器。 */
     public QuickCraftingMenu(MenuType<QuickCraftingMenu> menuType, int containerId, Inventory inventory,
                              QuickCraftingBlockEntity blockEntity) {
         super(menuType, containerId);
@@ -69,45 +78,54 @@ public class QuickCraftingMenu extends AbstractContainerMenu {
         this.resultSlots = new ResultContainer();
         this.access = ContainerLevelAccess.create(blockEntity.getLevel(), blockEntity.getBlockPos());
         this.player = inventory.player;
+        this.blockEntity = blockEntity;
+        this.fluidInput = new BlockEntityFluidView(blockEntity);
         this.gridStart = 1;
         this.gridEnd = 1 + recipeEntry.slotCount();
         this.invStart = gridEnd;
         this.hotbarStart = invStart + 27;
         this.hotbarEnd = hotbarStart + 9;
-        this.reusableInput = new GridRecipeInput(this.craftGrid);
+        this.reusableItemInput = new GridRecipeInput(this.craftGrid);
+        this.reusableCombinedInput = new QuickCombinedRecipe.CombinedRecipeInput(this.reusableItemInput, this.fluidInput);
         addSlots(inventory);
     }
 
-    /**
-     * 客户端构造入口：使用占位容器重建菜单，由 {@link MenuType} 的 MenuSupplier 调用。
-     */
+    /** 客户端构造入口：使用占位容器重建菜单。 */
     public static QuickCraftingMenu clientMenu(MenuType<QuickCraftingMenu> menuType, int containerId,
                                                Inventory inventory, QuickCraftingRecipeEntry recipeEntry) {
         return new QuickCraftingMenu(menuType, containerId, inventory, recipeEntry,
-                new SimpleContainer(recipeEntry.slotCount()), ContainerLevelAccess.NULL);
+                new SimpleContainer(recipeEntry.slotCount()), ContainerLevelAccess.NULL, null);
     }
 
-    /**
-     * 内部通用构造：供客户端路径使用。
-     */
+    /** 内部通用构造：供客户端路径使用。 */
     private QuickCraftingMenu(MenuType<QuickCraftingMenu> menuType, int containerId, Inventory inventory,
-                             QuickCraftingRecipeEntry recipeEntry, Container craftGrid, ContainerLevelAccess access) {
+                              QuickCraftingRecipeEntry recipeEntry, Container craftGrid, ContainerLevelAccess access,
+                              QuickCraftingBlockEntity blockEntity) {
         super(menuType, containerId);
         this.recipeEntry = recipeEntry;
         this.craftGrid = craftGrid;
         this.resultSlots = new ResultContainer();
         this.access = access;
         this.player = inventory.player;
+        this.blockEntity = blockEntity;
+        this.fluidInput = blockEntity != null ? new BlockEntityFluidView(blockEntity)
+                : QuickCombinedRecipe.CombinedFluidInput.EMPTY;
         this.gridStart = 1;
         this.gridEnd = 1 + recipeEntry.slotCount();
         this.invStart = gridEnd;
         this.hotbarStart = invStart + 27;
         this.hotbarEnd = hotbarStart + 9;
-        this.reusableInput = new GridRecipeInput(this.craftGrid);
+        this.reusableItemInput = new GridRecipeInput(this.craftGrid);
+        this.reusableCombinedInput = new QuickCombinedRecipe.CombinedRecipeInput(this.reusableItemInput, this.fluidInput);
         addSlots(inventory);
     }
 
-    /** 添加所有槽位 */
+    public QuickCraftingRecipeEntry getRecipeEntry() { return recipeEntry; }
+    public Container getCraftGrid() { return craftGrid; }
+    public ResultContainer getResultSlots() { return resultSlots; }
+    public QuickCombinedRecipe.CombinedFluidInput fluidView() { return fluidInput; }
+
+    /** 添加所有槽位（物品部分）。流体由 Screen 单独渲染。 */
     private void addSlots(Inventory inventory) {
         int rows = recipeEntry.rows();
         int cols = recipeEntry.cols();
@@ -117,9 +135,9 @@ public class QuickCraftingMenu extends AbstractContainerMenu {
         // 1. 结果槽（索引 0）
         int resultX = gridStartX + cols * 18 + 14;
         int resultY = gridStartY + Math.max(0, (rows - 1) * 18) / 2;
-        this.addSlot(new QuickResultSlot(this.player, this.craftGrid, this.resultSlots, resultX, resultY));
+        this.addSlot(new QuickResultSlot(this.player, this.craftGrid, this.resultSlots, this, resultX, resultY));
 
-        // 2. 合成网格槽（索引 1 .. slotCount）
+        // 2. 物品合成网格槽（索引 1 .. slotCount）
         for (int r = 0; r < rows; r++) {
             for (int c = 0; c < cols; c++) {
                 this.addSlot(new CraftingGridSlot(this.craftGrid, c + r * cols,
@@ -141,20 +159,32 @@ public class QuickCraftingMenu extends AbstractContainerMenu {
         }
     }
 
-    /**
-     * 合成网格变化时重新计算结果（仅服务端）。
-     */
+    /** 合成网格变化时重新计算结果（仅服务端）。 */
     @Override
     public void slotsChanged(Container container) {
         this.access.execute((level, pos) -> {
             if (!level.isClientSide) {
                 ServerPlayer serverPlayer = (ServerPlayer) this.player;
                 ItemStack result = ItemStack.EMPTY;
-                // 重用预构造的 RecipeInput 包装，避免每次点击分配新对象
+                RecipeInput input;
+                if (recipeEntry.mode().isCombined()) {
+                    input = this.reusableCombinedInput; // 物品+流体打包
+                } else {
+                    input = this.reusableItemInput;
+                }
                 Optional<RecipeHolder<QuickCraftingRecipe>> recipe = level.getRecipeManager()
-                        .getRecipeFor(recipeEntry.recipeType(), this.reusableInput, level);
+                        .getRecipeFor(recipeEntry.recipeType(), input, level);
                 if (recipe.isPresent()) {
-                    ItemStack assembled = recipe.get().value().assemble(this.reusableInput, level.registryAccess());
+                    QuickCraftingRecipe qr = recipe.get().value();
+                    // COMBINED 模式：需要验证流体（因为 RecipeManager.matches() 走的是
+                    // QuickCraftingRecipe.matches(RecipeInput, Level)，也就是 EMPTY 流体视图。
+                    // 这里再做一次针对流体的 matches，确保正确性。
+                    if (qr instanceof QuickCombinedRecipe combined) {
+                        if (!combined.matches(this.reusableItemInput, this.fluidInput)) {
+                            return; // 流体不满足 → 直接返回空结果
+                        }
+                    }
+                    ItemStack assembled = qr.assemble(input, level.registryAccess());
                     if (assembled.isItemEnabled(level.enabledFeatures())) {
                         result = assembled;
                         this.resultSlots.setRecipeUsed(recipe.get());
@@ -176,13 +206,11 @@ public class QuickCraftingMenu extends AbstractContainerMenu {
             ItemStack stack = slot.getItem();
             original = stack.copy();
             if (index == RESULT_SLOT) {
-                // 结果槽 → 玩家背包
                 if (!this.moveItemStackTo(stack, this.invStart, this.hotbarEnd, true)) {
                     return ItemStack.EMPTY;
                 }
                 slot.onQuickCraft(stack, original);
             } else if (index >= this.invStart && index < this.hotbarEnd) {
-                // 玩家背包 → 合成网格；网格满则在主背包/快捷栏间转移
                 if (!this.moveItemStackTo(stack, this.gridStart, this.gridEnd, false)) {
                     if (index < this.hotbarStart) {
                         if (!this.moveItemStackTo(stack, this.hotbarStart, this.hotbarEnd, false)) {
@@ -193,7 +221,6 @@ public class QuickCraftingMenu extends AbstractContainerMenu {
                     }
                 }
             } else if (!this.moveItemStackTo(stack, this.invStart, this.hotbarEnd, false)) {
-                // 合成网格 → 玩家背包
                 return ItemStack.EMPTY;
             }
 
@@ -217,7 +244,6 @@ public class QuickCraftingMenu extends AbstractContainerMenu {
 
     @Override
     public boolean stillValid(Player player) {
-        // 客户端 access 为 NULL，evaluate 直接返回 true；服务端校验方块类型与距离
         return this.access.evaluate((level, pos) ->
                 level.getBlockState(pos).getBlock() instanceof QuickCraftingBlock
                         && player.canInteractWithBlock(pos, 4.0), true);
@@ -225,29 +251,14 @@ public class QuickCraftingMenu extends AbstractContainerMenu {
 
     @Override
     public boolean canTakeItemForPickAll(ItemStack stack, Slot slot) {
-        // 结果槽不可作为 shift-click 目标
         return slot.container != this.resultSlots && super.canTakeItemForPickAll(stack, slot);
     }
 
-    public Container getCraftGrid() {
-        return this.craftGrid;
-    }
-
-    public ResultContainer getResultSlots() {
-        return this.resultSlots;
-    }
-
-    public QuickCraftingRecipeEntry getRecipeEntry() {
-        return this.recipeEntry;
-    }
-
     // ============================================================
-    // 自定义槽位
+    //  自定义槽位
     // ============================================================
 
-    /**
-     * 合成网格槽：物品变化时触发 {@link QuickCraftingMenu#slotsChanged} 重新计算结果。
-     */
+    /** 物品网格槽：物品变化时触发 slotsChanged 重新计算结果。 */
     private final class CraftingGridSlot extends Slot {
         CraftingGridSlot(Container container, int index, int xPosition, int yPosition) {
             super(container, index, xPosition, yPosition);
@@ -261,21 +272,23 @@ public class QuickCraftingMenu extends AbstractContainerMenu {
     }
 
     /**
-     * 结果槽：取出时消耗每个合成槽 1 个物品，并触发结果重算与成就。
+     * 结果槽：取出时消耗每个物品合成槽 1 个，并根据 QuickCombinedRecipe 扣除对应流体 mb。
      */
-    private final class QuickResultSlot extends Slot {
+    private static final class QuickResultSlot extends Slot {
         private final Player player;
+        private final Container craftGrid;
+        private final QuickCraftingMenu menu;
         private int removeCount;
 
-        QuickResultSlot(Player player, Container craftGrid, ResultContainer result, int xPosition, int yPosition) {
+        QuickResultSlot(Player player, Container craftGrid, ResultContainer result, QuickCraftingMenu menu,
+                        int xPosition, int yPosition) {
             super(result, 0, xPosition, yPosition);
             this.player = player;
+            this.craftGrid = craftGrid;
+            this.menu = menu;
         }
 
-        @Override
-        public boolean mayPlace(ItemStack stack) {
-            return false;
-        }
+        @Override public boolean mayPlace(ItemStack stack) { return false; }
 
         @Override
         public ItemStack remove(int amount) {
@@ -295,7 +308,7 @@ public class QuickCraftingMenu extends AbstractContainerMenu {
         protected void checkTakeAchievements(ItemStack stack) {
             if (this.removeCount > 0) {
                 stack.onCraftedBy(this.player.level(), this.player, this.removeCount);
-                net.neoforged.neoforge.event.EventHooks.firePlayerCraftingEvent(this.player, stack, QuickCraftingMenu.this.craftGrid);
+                net.neoforged.neoforge.event.EventHooks.firePlayerCraftingEvent(this.player, stack, this.craftGrid);
             }
             this.removeCount = 0;
         }
@@ -303,41 +316,52 @@ public class QuickCraftingMenu extends AbstractContainerMenu {
         @Override
         public void onTake(Player player, ItemStack stack) {
             this.checkTakeAchievements(stack);
-            // 消耗每个合成槽 1 个物品（配方匹配的网格中空槽会被跳过）
-            for (int i = 0; i < QuickCraftingMenu.this.craftGrid.getContainerSize(); i++) {
-                ItemStack slotStack = QuickCraftingMenu.this.craftGrid.getItem(i);
-                if (!slotStack.isEmpty()) {
-                    QuickCraftingMenu.this.craftGrid.removeItem(i, 1);
+
+            // ---- 1. 消耗物品（每个非空合成槽 -1）----
+            for (int i = 0; i < this.craftGrid.getContainerSize(); i++) {
+                ItemStack s = this.craftGrid.getItem(i);
+                if (!s.isEmpty()) {
+                    this.craftGrid.removeItem(i, 1);
                 }
             }
+
+            // ---- 2. 消耗流体（仅当 COMBINED 模式且持有 BE 时）----
+            RecipeHolder<?> usedRaw = ((ResultContainer) this.container).getRecipeUsed();
+            if (usedRaw != null) {
+                RecipeHolder<QuickCraftingRecipe> used = (RecipeHolder<QuickCraftingRecipe>) usedRaw;
+                if (used.value() instanceof QuickCombinedRecipe combined
+                        && this.menu.blockEntity != null) {
+                    int[] amounts = combined.getFluidAmounts();
+                    for (int fIdx = 0; fIdx < amounts.length; fIdx++) {
+                        this.menu.blockEntity.drainForRecipe(fIdx, amounts[fIdx], IFluidHandler.FluidAction.EXECUTE);
+                    }
+                }
+            }
+
             // 重新计算结果（可能仍能合成）
-            QuickCraftingMenu.this.slotsChanged(QuickCraftingMenu.this.craftGrid);
+            this.menu.slotsChanged(this.menu.craftGrid);
         }
 
-        @Override
-        public boolean isFake() {
-            return true;
-        }
+        @Override public boolean isFake() { return true; }
     }
 
-    /**
-     * 简单的 {@link RecipeInput} 适配器：将合成网格容器包装为配方输入。
-     */
+    // ============================================================
+    //  RecipeInput / CombinedFluidInput 适配
+    // ============================================================
+
+    /** 简单的物品 RecipeInput 适配器：将合成网格容器包装为配方输入。 */
     private static final class GridRecipeInput implements RecipeInput {
         private final Container container;
+        GridRecipeInput(Container container) { this.container = container; }
+        @Override public ItemStack getItem(int index) { return this.container.getItem(index); }
+        @Override public int size() { return this.container.getContainerSize(); }
+    }
 
-        GridRecipeInput(Container container) {
-            this.container = container;
-        }
-
-        @Override
-        public ItemStack getItem(int index) {
-            return this.container.getItem(index);
-        }
-
-        @Override
-        public int size() {
-            return this.container.getContainerSize();
-        }
+    /** 从方块实体读取流体，作为 CombinedFluidInput。 */
+    private static final class BlockEntityFluidView implements QuickCombinedRecipe.CombinedFluidInput {
+        private final QuickCraftingBlockEntity be;
+        BlockEntityFluidView(QuickCraftingBlockEntity be) { this.be = be; }
+        @Override public FluidStack getFluid(int index) { return be.getFluidInTank(index); }
+        @Override public int size() { return be.getFluidTankCount(); }
     }
 }

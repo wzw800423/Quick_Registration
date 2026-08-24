@@ -50,35 +50,39 @@ public final class BuiltinScreenFactory {
     //  3×3 工作台风格（以原版 crafting_table.png 176×166 为基准）
     // =================================================================
     private static BuiltinScreenLayout layoutGrid3x3(QuickCraftingRecipeEntry e, ResourceLocation bg) {
-        int imageWidth = 176;
+        int imageWidth = e.hasFluidInputs() ? 206 : 176; // +30 放 1-4 个 tank
         int imageHeight = 166;
         int gridW = e.cols() * 18;
         int gridH = e.rows() * 18;
-        // 原版 3×3 网格起点为 (30, 17)；我们在此基础上让网格居中到 3×3 区域
-        int area3x3X = 30;
+        int area3x3X = e.hasFluidInputs() ? 60 : 30; // 左侧留 30 放流体 tank
         int area3x3Y = 17;
         int area3x3W = 3 * 18;
         int area3x3H = 3 * 18;
         int gridStartX = area3x3X + (area3x3W - gridW) / 2;
         int gridStartY = area3x3Y + (area3x3H - gridH) / 2;
-        // 结果槽：原版在 (124, 35)，即 gridX + 3*18 + 14 ≈ 124，gridY + 18 ≈ 35
         int resultX = area3x3X + area3x3W + 14;
         int resultY = area3x3Y + (area3x3H - 18) / 2;
-        // 玩家主背包原版起点 Y=84
         int playerInvStartY = 84;
+        int fx = -1, fy = -1, ft = 0;
+        if (e.hasFluidInputs()) {
+            ft = e.fluidTanks();
+            fx = 18;
+            fy = 17 + (area3x3H - BuiltinScreenLayout.TANK_H) / 2;
+        }
         return new BuiltinScreenLayout(imageWidth, imageHeight,
-                gridStartX, gridStartY, resultX, resultY, playerInvStartY, bg);
+                gridStartX, gridStartY, resultX, resultY, playerInvStartY,
+                fx, fy, ft, 4, bg);
     }
 
     // =================================================================
     //  3×2 机加工台紧凑风格（176×150）
     // =================================================================
     private static BuiltinScreenLayout layoutGrid3x2(QuickCraftingRecipeEntry e, ResourceLocation bg) {
-        int imageWidth = 176;
+        int imageWidth = e.hasFluidInputs() ? 206 : 176;
         int imageHeight = 150;
         int gridW = e.cols() * 18;
         int gridH = e.rows() * 18;
-        int areaX = 20;
+        int areaX = e.hasFluidInputs() ? 50 : 20;
         int areaY = 20;
         int areaW = 3 * 18;
         int areaH = 2 * 18;
@@ -86,25 +90,39 @@ public final class BuiltinScreenFactory {
         int gridStartY = areaY + (areaH - gridH) / 2;
         int resultX = areaX + areaW + 14;
         int resultY = areaY + (areaH - 18) / 2;
-        int playerInvStartY = imageHeight - 82; // 3*18 + HOTBAR_OFFSET + 2 padding
+        int playerInvStartY = imageHeight - 82;
+        int fx = -1, fy = -1, ft = 0;
+        if (e.hasFluidInputs()) {
+            ft = e.fluidTanks();
+            fx = 12;
+            fy = 17;
+        }
         return new BuiltinScreenLayout(imageWidth, imageHeight,
-                gridStartX, gridStartY, resultX, resultY, playerInvStartY, bg);
+                gridStartX, gridStartY, resultX, resultY, playerInvStartY,
+                fx, fy, ft, 4, bg);
     }
 
     // =================================================================
     //  5×1 枪械组装台宽扁风格（220×120）
     // =================================================================
     private static BuiltinScreenLayout layoutHorizontal5x1(QuickCraftingRecipeEntry e, ResourceLocation bg) {
-        int imageWidth = 220;
+        int imageWidth = e.hasFluidInputs() ? 250 : 220;
         int imageHeight = 120;
         int gridW = e.cols() * 18;
         int areaW = 5 * 18;
-        int gridStartX = 8 + (areaW - gridW) / 2;
+        int gridStartX = (e.hasFluidInputs() ? 38 : 8) + (areaW - gridW) / 2;
         int gridStartY = 28;
         int resultX = gridStartX + areaW + 10;
         int resultY = gridStartY;
         int playerInvStartY = imageHeight - 82;
+        int fx = -1, fy = -1, ft = 0;
+        if (e.hasFluidInputs()) {
+            ft = e.fluidTanks();
+            fx = 8;
+            fy = 14;
+        }
         return new BuiltinScreenLayout(imageWidth, imageHeight,
-                gridStartX, gridStartY, resultX, resultY, playerInvStartY, bg);
+                gridStartX, gridStartY, resultX, resultY, playerInvStartY,
+                fx, fy, ft, 4, bg);
     }
 }
